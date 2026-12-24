@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/AbrahamCete/montes-cli/internal/jsonx"
 )
@@ -133,6 +134,11 @@ func (p props) value(name string) (json.RawMessage, bool) {
 	return raw, true
 }
 
+// isCollapsible excludes U+0085: it is a control character that upstream does not treat as a
+// space either, so it stays in the value and is escaped on output.
+func isCollapsible(r rune) bool { return unicode.IsSpace(r) && r != 0x85 }
+
+// text returns a value with its line breaks and repeated spaces collapsed, as searches see it.
 func (p props) text(name string) string {
 	raw, ok := p.value(name)
 	if !ok {
@@ -141,7 +147,7 @@ func (p props) text(name string) string {
 	if raw[0] == '"' {
 		var s string
 		if json.Unmarshal(raw, &s) == nil {
-			return strings.TrimSpace(s)
+			return strings.Join(strings.FieldsFunc(strings.TrimSpace(s), isCollapsible), " ")
 		}
 	} else if _, err := parseDecimalRat(string(raw)); err == nil {
 		return string(raw)
@@ -258,6 +264,9 @@ func normalizeForest(p props, _ feature) Forest {
 	}
 }
 
+// isPlaceholderCode reports the all-zero code that upstream gives to unrelated drove roads.
+func isPlaceholderCode(code string) bool { return code != "" && strings.Trim(code, "0") == "" }
+
 func normalizeVia(p props, _ feature) Via {
 	v := Via{
 		Code:             p.text("id_cod_vp"),
@@ -275,6 +284,9 @@ func normalizeVia(p props, _ feature) Via {
 	}
 	if id := p.integer("id_canada"); id != nil && *id != 0 {
 		v.RoyalDroveRoad = p.text("nb_canada")
+	}
+	if isPlaceholderCode(v.Code) {
+		v.Code = ""
 	}
 	return v
 }
@@ -342,6 +354,15 @@ func normalizePlot(p props, f feature) Plot {
 		DeadwoodDM3Ha:       p.number("v_total_madera_muerta"),
 		FuelModel:           p.integer("id_modcomb"),
 		FuelModelText:       p.text("desc_modcomb"),
+	}
+	// Trees have a diameter and a height, so a zero next to a positive tree count means that the
+	// value was not recorded. Without trees, zero is a real result.
+	if out.TreesPerHa != nil && *out.TreesPerHa > 0 {
+		out.MeanDiameterMM = positive(out.MeanDiameterMM)
+		out.DominantHeightM = positive(out.DominantHeightM)
+	}
+	if out.FuelModel != nil && *out.FuelModel == 0 {
+		out.FuelModel = nil // models start at 1; upstream describes 0 as "No procede"
 	}
 	if out.ProvinceCode != "" && out.Estadillo != "" && out.Class != "" && out.Subclass != "" {
 		out.Code = strings.Join([]string{out.ProvinceCode, out.Estadillo, out.Class, out.Subclass}, "-")

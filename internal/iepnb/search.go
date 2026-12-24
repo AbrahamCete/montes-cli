@@ -13,6 +13,7 @@ import (
 type filterSet struct {
 	terms []string
 	echo  map[string]string
+	notes []string // warnings about how a filter was applied
 }
 
 func (f *filterSet) add(name, shown, cql string) {
@@ -82,10 +83,20 @@ func (f *filterSet) municipality(raw, attr string) (string, error) {
 }
 
 func checkSameProvince(p province, municipality string) error {
+	if strings.HasPrefix(municipality, "53") {
+		return nil // these upstream codes do not carry their province
+	}
 	if municipality != "" && municipality[:2] != p.code {
 		return &ValidationError{Message: fmt.Sprintf("municipality %s is not in the province of %s", municipality, p.name)}
 	}
 	return nil
+}
+
+// wholeProvince warns when an island was requested from a layer that only knows its province.
+func (f *filterSet) wholeProvince(p province) {
+	if p.island != "" {
+		f.notes = append(f.notes, fmt.Sprintf("This layer stores provinces, not islands: %s was searched as the whole province of %s.", p.island, p.name))
+	}
 }
 
 func (f *filterSet) region(raw string, cql func(code string) string) error {
@@ -134,7 +145,11 @@ func (c *Client) Forests(ctx context.Context, q ForestQuery) (*Result[Forest], e
 		for _, name := range p.namesInForestLayer() {
 			terms = append(terms, cqlListHas("list_nombres_nuts3", name))
 		}
-		f.add("province", p.name, cqlAny(terms...))
+		shown := p.name
+		if p.island != "" {
+			shown = p.island
+		}
+		f.add("province", shown, cqlAny(terms...))
 	}
 	if q.PublicUtility {
 		f.add("public_utility", "true", "es_mup=1")
@@ -172,6 +187,10 @@ func (c *Client) Vias(ctx context.Context, q ViaQuery) (*Result[Via], error) {
 			return nil, err
 		}
 		f.add("province", p.name, "pro_ine="+strings.TrimPrefix(p.code, "0"))
+		f.wholeProvince(p)
+	}
+	if isPlaceholderCode(pg.Code) {
+		return nil, &NotFoundError{Message: fmt.Sprintf("%q is an upstream placeholder shared by unrelated drove roads, not a record code", pg.Code)}
 	}
 	return search(ctx, c, "vias", pg, f, []source[Via]{{viaLayer, normalizeVia}})
 }
@@ -256,6 +275,7 @@ func (c *Client) Inventory(ctx context.Context, q InventoryQuery) (*Result[Plot]
 			return nil, err
 		}
 		f.add("province", p.name, cqlEquals("id_pro_ine", p.code))
+		f.wholeProvince(p)
 	}
 	if q.Species != "" {
 		species, err := cleanSpecies(q.Species)
@@ -319,13 +339,16 @@ func search[T any](ctx context.Context, c *Client, dataset string, pg Page, f fi
 			res.NextOffset = &end
 		}
 	}
-	res.Warnings = warnings(dataset, pg, res.NumberMatched, res.NumberReturned, bad)
+	res.Warnings = append(f.notes, warnings(dataset, pg, res.NumberMatched, res.NumberReturned, bad)...)
 	if pg.Code != "" && res.NumberMatched != nil && total == 0 {
 		return nil, &NotFoundError{Message: fmt.Sprintf("no %s record matches code %q with the given filters", dataset, pg.Code)}
 	}
 	res.RetrievedAt = c.nowFunc().UTC().Format(time.RFC3339)
 	return res, nil
 }
+
+// InventoryUnitsNote is shown wherever inventory measurements are described or returned.
+const InventoryUnitsNote = "IFN4 measurement units are inferred from the published inventory, because the upstream service does not state them."
 
 func warnings(dataset string, pg Page, matched *int, returned, bad int) []string {
 	var out []string
@@ -339,6 +362,9 @@ func warnings(dataset string, pg Page, matched *int, returned, bad int) []string
 	}
 	if dataset == "inventory" && pg.Near != nil {
 		out = append(out, "Plots without coordinates never match a point filter.")
+	}
+	if dataset == "inventory" && returned > 0 {
+		out = append(out, InventoryUnitsNote)
 	}
 	if bad > 0 {
 		out = append(out, fmt.Sprintf("%d malformed optional values were omitted.", bad))

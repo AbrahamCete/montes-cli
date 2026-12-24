@@ -158,6 +158,26 @@ func TestBrokenStdoutExits1InsteadOfSIGPIPE(t *testing.T) {
 	}
 }
 
+// TestMCPInputEndsWhileStdoutIsFull closes stdin while a reply is stuck in a full pipe. The
+// write watchdog fires after 5 seconds, so waiting for the 35-second drain is a defect.
+func TestMCPInputEndsWhileStdoutIsFull(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits for the 5-second write watchdog")
+	}
+	_, w := fullPipe(t)
+	cmd := command("", "mcp")
+	cmd.Stdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}` + "\n")
+	cmd.Stdout = w
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if code := waitExit(t, cmd, 10*time.Second); code != 1 || !strings.Contains(stderr.String(), "stdout write blocked") {
+		t.Errorf("exit = %d, stderr = %q", code, stderr.String())
+	}
+}
+
 // TestSIGTERMWhileStdoutIsFull signals the process after it has fetched data, so its signal
 // handler is installed and its only remaining work is a write that can never finish.
 func TestSIGTERMWhileStdoutIsFull(t *testing.T) {

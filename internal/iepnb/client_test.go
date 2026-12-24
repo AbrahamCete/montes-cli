@@ -272,6 +272,11 @@ func TestWFSExceptionsAreDetectedAndRedacted(t *testing.T) {
 		{"filter, bbox and token", 200, xmlBody("failed cql_filter=titular ILIKE '%SECRETO%' AND es_mup=1 &amp;amp; bbox=-4.1,40.7 &amp;amp; Bearer tok123"), "failed", []string{"SECRETO", "es_mup", "40.7", "tok123"}},
 		{"url with credentials", 500, xmlBody("at https://user:hunter2@internal.example/wfs?cql_filter=x'SECRETO y'"), "at", []string{"hunter2", "internal.example", "SECRETO"}},
 		{"bearer split by BiDi rune", 200, `{"exceptions":[{"text":"Bea\u202erer tok123"}]}`, "[REDACTED]", []string{"tok123"}},
+		{"java exception with stack frame", 200, xmlBody("java.lang.RuntimeException: org.postgresql.util.PSQLException: FATAL: connection refused user=geo password=hunter2 at org.geoserver.wfs.GetFeature.run(GetFeature.java:123) at java.base/java.lang.Thread.run(Thread.java:840)"), "FATAL: connection refused", []string{"java", "postgresql", "PSQLException", "geo", "hunter2", "GetFeature", "Thread"}},
+		{"constructor stack frame", 200, xmlBody("lost connection\n\tat org.geotools.jdbc.Reader.&amp;lt;init&amp;gt;(Reader.java:9)"), "lost connection", []string{"geotools", "Reader"}},
+		{"quoted database user", 200, xmlBody("login failed for user \"geo\" and db_user='geo2'"), "login failed", []string{"geo"}},
+		{"only a class name", 200, xmlBody("java.lang.NullPointerException"), "no details provided", []string{"java", "Exception"}},
+		{"message mentioning at and user stays", 200, xmlBody("invalid value at line 1 for the user parameter"), "invalid value at line 1 for the user parameter", nil},
 		{"no text", 200, `{"exceptions":[]}`, "no details provided", nil},
 	}
 	for _, tt := range tests {

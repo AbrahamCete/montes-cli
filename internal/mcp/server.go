@@ -588,6 +588,12 @@ func serveStdio(ctx context.Context, client *iepnb.Client, version string, stdin
 				}
 				return nil
 			case <-ctx.Done():
+			case <-sessionCtx.Done():
+				// A write failure ends the session at once. After a worker timeout there is no
+				// write error, and pending output still gets the bounded flush below.
+				if werr := getWriteErr(); werr != nil {
+					return werr
+				}
 			case <-timer.C:
 				sessionCancel()
 				if werr := getWriteErr(); werr != nil {

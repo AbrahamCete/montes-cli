@@ -20,6 +20,13 @@ const (
 // list grammar tokens.
 var parserEcho = regexp.MustCompile(`(?is)\s*(?:was expecting one of|parsing\s*:|encountered\s).*`)
 
+// Java diagnostics that GeoServer copies into its messages. Stack frames run to the end.
+var (
+	stackFrames    = regexp.MustCompile(`(?s)\bat [\w.$<>/]+\(.*`)
+	exceptionClass = regexp.MustCompile(`\b(?:java|javax|org|net|com)\.[\w.$]+(?:Exception|Error)\b:?\s*`)
+	databaseUser   = regexp.MustCompile(`(?i)\b([\w.\-]*user(?:name)?)(?:\s*(?:=|%3d)\s*(?:"[^"]*"|'[^']*'|[^\s"',;&]+)|\s+"[^"]*")`)
+)
+
 // owsException extracts a redacted message from an OWS ExceptionReport in XML or JSON.
 // GeoServer can return either with HTTP 200, so callers check successful bodies too.
 func owsException(body []byte) (string, bool) {
@@ -90,7 +97,10 @@ func cleanException(texts []string) string {
 		// Remove hidden runes first, so they cannot split a marker the patterns look for.
 		// GeoServer escapes entities twice in XML.
 		t = safe.SanitizeText(html.UnescapeString(safe.SanitizeText(t)))
-		t = strings.TrimSpace(parserEcho.ReplaceAllString(t, ""))
+		t = parserEcho.ReplaceAllString(t, "")
+		t = stackFrames.ReplaceAllString(t, "")
+		t = exceptionClass.ReplaceAllString(t, "")
+		t = strings.TrimSpace(databaseUser.ReplaceAllString(t, "$1=[REDACTED]"))
 		if t != "" {
 			parts = append(parts, t)
 		}

@@ -32,6 +32,8 @@ La salida es JSON; `--human` muestra texto con la fuente citada. Ejemplo:
   andaluza) y humedales de 10 comunidades. No obtener resultados no prueba que no existan.
 - **Datos ausentes.** Los valores en blanco se omiten. Una superficie catalogada de 0 en origen
   significa «no consta», por lo que tampoco se muestra.
+- **Unidades del IFN4.** Son inferidas a partir del inventario publicado, porque el servicio no las
+  indica.
 - **Sin geometrías.** No descarga polígonos ni líneas; solo incluye el punto de cada parcela.
 - **Solo lectura.** Realiza peticiones `GET` a `https://iepnb.gob.es/geoserver/wfs` y no guarda
   datos. `MONTES_BASE_URL` solo admite direcciones locales, para pruebas.

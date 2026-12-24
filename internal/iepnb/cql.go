@@ -11,10 +11,12 @@ func cqlQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") +
 
 func cqlEquals(attr, value string) string { return attr + "=" + cqlQuote(value) }
 
-// cqlContains matches text ignoring case and accents. Upstream names are written with and
-// without accents, and a plain ILIKE would report false zero-result searches.
+// cqlContains matches text ignoring case, accents, and runs of whitespace. Upstream names are
+// written with and without accents, and some hold double spaces or line breaks; ILIKE never
+// matches a value with a line break. Without this folding, searches would report false zeros.
 func cqlContains(attr, text string) string {
-	return fmt.Sprintf("strStripAccents(%s) ILIKE %s", attr, cqlQuote("%"+stripAccents(text)+"%"))
+	folded := strings.Join(strings.Fields(stripAccents(text)), " ")
+	return fmt.Sprintf(`strReplace(strStripAccents(%s),'\s+',' ',true) ILIKE %s`, attr, cqlQuote("%"+folded+"%"))
 }
 
 func cqlAny(terms ...string) string {

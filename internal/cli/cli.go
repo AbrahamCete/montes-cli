@@ -499,7 +499,8 @@ Commands:
   help [command]     Show general or per-command help (plain text)
 
 Flags for every search command:
-  --code <code>      Exact record code; exits with code 3 when no record has it
+  --code <code>      Exact code; exits with code 3 when no record has it. Several records
+                     can share one code (see 'montes help forests')
   --lat <deg>        WGS 84 latitude of a point filter, 26 to 45 (requires --lon)
   --lon <deg>        WGS 84 longitude of a point filter, -20 to 6 (requires --lat)
   --radius-m <n>     Point filter radius in meters, 1 to 50000 (default 1000)
@@ -540,6 +541,9 @@ Search forest properties. All filters are optional and combine with AND.
   --ownership <class>  ` + strings.Join(iepnb.OwnershipValues(), " | ") + `
   --province <name>    Province name or two-digit INE code
   --mup                Only public-utility forests (Montes de Utilidad Pública)
+
+Catalogue codes can repeat across properties, so --code may return several records. It also
+accepts a property_id, which is unique.
 
 An absent flag or area in the output means "not recorded".
 ` + sharedFlagsHelp + `
@@ -585,6 +589,7 @@ Search processed plots of the Fourth National Forest Inventory (IFN4).
   --species <code>       IFN tree species code, in any of the plot's three main species
 
 Plot codes have the form province-estadillo-class-subclass, such as 28-0003-A-1.
+IFN4 measurement units are inferred, because the upstream service does not state them.
 ` + sharedFlagsHelp + `
 Example: montes inventory --province Madrid --species 21 --limit 5
 `,

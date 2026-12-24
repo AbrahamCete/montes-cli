@@ -238,6 +238,28 @@ func TestOfflineCommands(t *testing.T) {
 	}
 }
 
+func TestHelpStatesDataCaveats(t *testing.T) {
+	h := newHarness(t, oneRecord)
+	for cmd, want := range map[string]string{
+		"inventory": "units are inferred",
+		"forests":   "Catalogue codes can repeat",
+	} {
+		if code := h.run("help", cmd); code != ExitOK || !strings.Contains(h.stdout.String(), want) {
+			t.Errorf("help %s misses %q:\n%s", cmd, want, h.stdout.String())
+		}
+	}
+}
+
+func TestPlaceholderViaCodeExits3(t *testing.T) {
+	h := newHarness(t, oneRecord)
+	if code := h.run("vias", "--code", "00000000000"); code != ExitNotFound {
+		t.Fatalf("exit = %d, stderr = %s", code, h.stderr.String())
+	}
+	if body := h.errorBody(t); body.Code != "not_found" {
+		t.Errorf("error = %+v", body)
+	}
+}
+
 // failingWriter fails every write.
 type failingWriter struct{}
 

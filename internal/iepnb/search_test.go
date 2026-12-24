@@ -81,17 +81,25 @@ func TestFiltersBecomeCQL(t *testing.T) {
 		run  func() error
 		want string
 	}{
-		{"accents folded", forests(ForestQuery{Name: "Peñalara"}), "strStripAccents(monte) ILIKE '%Penalara%'"},
-		{"quote escaped", forests(ForestQuery{Owner: "x' OR 'a"}), "strStripAccents(titular) ILIKE '%x'' OR ''a%'"},
+		{"accents folded", forests(ForestQuery{Name: "Peñalara"}), "strReplace(strStripAccents(monte),'\\s+',' ',true) ILIKE '%Penalara%'"},
+		{"ordinal indicators folded", forests(ForestQuery{Name: "M.U.P. Nº 103 Sª"}), "strReplace(strStripAccents(monte),'\\s+',' ',true) ILIKE '%M.U.P. No 103 Sa%'"},
+		{"spacing acute folded to a space", forests(ForestQuery{Name: "L´ARTOSA"}), "strReplace(strStripAccents(monte),'\\s+',' ',true) ILIKE '%L ARTOSA%'"},
+		{"folding never leaves double spaces", forests(ForestQuery{Name: "A ´ B"}), "strReplace(strStripAccents(monte),'\\s+',' ',true) ILIKE '%A B%'"},
+		{"quote escaped", forests(ForestQuery{Owner: "x' OR 'a"}), "strReplace(strStripAccents(titular),'\\s+',' ',true) ILIKE '%x'' OR ''a%'"},
 		{"mup and ownership", forests(ForestQuery{Ownership: "public", PublicUtility: true}), "ds_titular1='Montes Públicos' AND es_mup=1"},
 		{"province is a list item", forests(ForestQuery{Province: "madrid"}), "(list_nombres_nuts3='Madrid' OR list_nombres_nuts3 LIKE 'Madrid,%' OR list_nombres_nuts3 LIKE '%,Madrid' OR list_nombres_nuts3 LIKE '%,Madrid,%')"},
 		{"via province code", vias(ViaQuery{Province: "Almeria", Type: "Cañada", Status: "demarcated"}), "nb_tipo_vp='Cañada' AND nb_est_vp='Deslindada' AND pro_ine=4"},
 		{"municipality without its zero", vias(ViaQuery{Municipality: "4091"}), "(codigoine='04091' OR codigoine='4091')"},
 		{"municipality", vias(ViaQuery{Municipality: "47186"}), "codigoine='47186'"},
+		{"53xxx municipality", vias(ViaQuery{Municipality: "53073"}), "codigoine='53073'"},
+		{"53xxx municipality with a province", vias(ViaQuery{Municipality: "53073", Province: "Burgos"}), "codigoine='53073' AND pro_ine=9"},
+		{"53xxx plot municipality with a province", inventory(InventoryQuery{Municipality: "53073", Province: "Burgos"}), "cd_inemun='53073' AND id_pro_ine='09'"},
+		{"island", forests(ForestQuery{Province: "La Gomera"}), "(list_nombres_nuts3='La Gomera' OR list_nombres_nuts3 LIKE 'La Gomera,%' OR list_nombres_nuts3 LIKE '%,La Gomera' OR list_nombres_nuts3 LIKE '%,La Gomera,%')"},
+		{"island widened where only provinces exist", inventory(InventoryQuery{Province: "La Gomera"}), "id_pro_ine='38'"},
 		{"species padded", inventory(InventoryQuery{Species: "21", Province: "Araba"}), "id_pro_ine='01' AND (id_sp1='021' OR id_sp2='021' OR id_sp3='021')"},
 		{"point", inventory(InventoryQuery{Page: Page{Near: &Near{Lat: 40.8, Lon: -3.97, RadiusM: 1500}}}), "BBOX(geom,-3.9877785,40.7864925,-3.9522215,40.8135075,'CRS:84')"},
 		{"wetland region", func() error { _, err := c.Wetlands(ctx, WetlandQuery{Region: "andalucia", Name: "dulce"}); return err },
-			"(strStripAccents(iezh_name) ILIKE '%dulce%' OR strStripAccents(iezhsub_name) ILIKE '%dulce%') AND nut2=61"},
+			"(strReplace(strStripAccents(iezh_name),'\\s+',' ',true) ILIKE '%dulce%' OR strReplace(strStripAccents(iezhsub_name),'\\s+',' ',true) ILIKE '%dulce%') AND nut2=61"},
 		{"designation region", func() error {
 			_, err := c.Designations(ctx, DesignationQuery{Type: "geopark", Region: "Canarias"})
 			return err
@@ -161,6 +169,7 @@ func TestInvalidInputNeverReachesTheNetwork(t *testing.T) {
 		"outside Spain":        forests(ForestQuery{Page: Page{Near: &Near{Lat: 50, Lon: -3, RadiusM: 1}}}),
 		"via type":             vias(ViaQuery{Type: "autopista"}),
 		"municipality":         vias(ViaQuery{Municipality: "99999"}),
+		"municipality 54":      vias(ViaQuery{Municipality: "54001"}),
 		"province mismatch":    vias(ViaQuery{Municipality: "47186", Province: "Madrid"}),
 		"species":              inventory(InventoryQuery{Species: "000"}),
 		"inventory code shape": inventory(InventoryQuery{Page: Page{Code: "28-0003"}}),
@@ -403,5 +412,105 @@ func TestLayerCatalogStaysInScope(t *testing.T) {
 		if strings.Contains(l.WFSLayer, "RN2000") || strings.Contains(l.WFSLayer, "ENP") {
 			t.Errorf("%s belongs to natura2000-cli", l.WFSLayer)
 		}
+	}
+}
+
+func TestIslandFilterSaysWhenItCoversTheWholeProvince(t *testing.T) {
+	f := newFakeWFS(t, replyWith(emptyPage()))
+	c, ctx := f.client(), context.Background()
+	const note = "stores provinces, not islands"
+	forests, err := c.Forests(ctx, ForestQuery{Province: "Tenerife"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forests.Filters["province"] != "Tenerife" || strings.Contains(strings.Join(forests.Warnings, " "), note) {
+		t.Errorf("forests: filters = %v, warnings = %v", forests.Filters, forests.Warnings)
+	}
+	vias, err := c.Vias(ctx, ViaQuery{Province: "Tenerife"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vias.Filters["province"] != "Santa Cruz de Tenerife" || !strings.Contains(strings.Join(vias.Warnings, " "), note) {
+		t.Errorf("vias: filters = %v, warnings = %v", vias.Filters, vias.Warnings)
+	}
+	plots, err := c.Inventory(ctx, InventoryQuery{Province: "Tenerife", Municipality: "38001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(plots.Warnings, " "), note) {
+		t.Errorf("inventory warnings = %v", plots.Warnings)
+	}
+}
+
+func TestTextOutputCollapsesWhitespace(t *testing.T) {
+	row := strings.Replace(forestProps, `"titular":"AYUNTAMIENTO DE TEVERGA"`, `"titular":"  CASTELO GRANDE E  PEDREGAL\r\n\r\nE BOLANTÓN\r\n"`, 1)
+	f := newFakeWFS(t, replyWith(collectionJSON("1", featureJSON(forestLayer, 1, row))))
+	res, err := f.client().Forests(context.Background(), ForestQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Records[0].Owner; got != "CASTELO GRANDE E PEDREGAL E BOLANTÓN" {
+		t.Errorf("Owner = %q", got)
+	}
+}
+
+func TestPlotPlaceholderZerosAreOmitted(t *testing.T) {
+	zero, height := 0.0, 7.7
+	six := 6
+	tests := []struct {
+		name             string
+		props            string
+		diameter, height *float64
+		fuel             *int
+	}{
+		{"zeros with trees", `{"nm_npies":128.9,"nm_dg":0,"nm_hdom":0,"id_modcomb":6}`, nil, nil, &six},
+		{"only the diameter is a placeholder", `{"nm_npies":128.9,"nm_dg":0,"nm_hdom":7.7,"id_modcomb":0}`, nil, &height, nil},
+		{"treeless plot keeps its zeros", `{"nm_npies":0,"nm_dg":0,"nm_hdom":0,"id_modcomb":0,"desc_modcomb":"No procede"}`, &zero, &zero, nil},
+		{"unknown tree count keeps its zeros", `{"nm_npies":null,"nm_dg":0,"nm_hdom":0}`, &zero, &zero, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeWFS(t, replyWith(collectionJSON("1", featureJSON(plotLayer, 1, tt.props))))
+			res, err := f.client().Inventory(context.Background(), InventoryQuery{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := res.Records[0]
+			if !reflect.DeepEqual(p.MeanDiameterMM, tt.diameter) || !reflect.DeepEqual(p.DominantHeightM, tt.height) || !reflect.DeepEqual(p.FuelModel, tt.fuel) {
+				raw, _ := json.Marshal(p)
+				t.Errorf("plot = %s", raw)
+			}
+		})
+	}
+}
+
+func TestInventoryWarnsThatUnitsAreInferred(t *testing.T) {
+	f := newFakeWFS(t, replyWith(collectionJSON("1", featureJSON(plotLayer, 1, `{"nm_npies":1}`))))
+	res, err := f.client().Inventory(context.Background(), InventoryQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(res.Warnings, " "), "units are inferred") {
+		t.Errorf("Warnings = %v", res.Warnings)
+	}
+}
+
+func TestPlaceholderViaCodeIsNotACode(t *testing.T) {
+	row := strings.Replace(viaProps, "04091002801", "00000000000", 1)
+	f := newFakeWFS(t, replyWith(collectionJSON("1", featureJSON(viaLayer, 1, row))))
+	res, err := f.client().Vias(context.Background(), ViaQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := res.Records[0]; v.Code != "" || v.Name != "CAÑADA REAL" {
+		t.Errorf("record = %+v", v)
+	}
+	var nf *NotFoundError
+	if _, err := f.client().Vias(context.Background(), ViaQuery{Page: Page{Code: "00000000000"}}); !errors.As(err, &nf) {
+		t.Errorf("err = %v, want not found", err)
+	}
+	var ve *ValidationError
+	if _, err := f.client().Vias(context.Background(), ViaQuery{Page: Page{Code: "00000000000"}, Type: "autopista"}); !errors.As(err, &ve) {
+		t.Errorf("err = %v, want a validation error first", err)
 	}
 }

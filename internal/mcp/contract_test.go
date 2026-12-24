@@ -182,6 +182,55 @@ func TestBlockedStdoutEndsTheServer(t *testing.T) {
 	}
 }
 
+func TestBlockedStdoutAfterEOFEndsTheServerPromptly(t *testing.T) {
+	opts := defaultServeOptions()
+	opts.writeProgressTimeout = 50 * time.Millisecond
+	w := blockedWriter{release: make(chan struct{})}
+	defer close(w.release)
+	done := make(chan error, 1)
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}` + "\n")
+	go func() { done <- serveStdio(context.Background(), newMockIEPNB(t).client(), "0.1.0", in, w, opts) }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "blocked") {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server waited for the whole EOF drain")
+	}
+}
+
+// TestWorkerTimeoutAfterEOFStillFlushes cancels a stuck tool call at the end of the drain. That
+// cancellation is not a write failure, so output still being written must be flushed.
+func TestWorkerTimeoutAfterEOFStillFlushes(t *testing.T) {
+	m := newMockIEPNB(t)
+	m.blocked, m.blockCh = make(chan struct{}, 1), make(chan struct{})
+	defer close(m.blockCh)
+	opts := defaultServeOptions()
+	opts.eofDrainTimeout, opts.writeShutdownTimeout = 100*time.Millisecond, 5*time.Second
+	w := &gatedWriter{gate: make(chan struct{})}
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":` + initParamsJSON("2025-06-18") + `}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"montes_search_forests","arguments":{}}}
+`)
+	time.AfterFunc(700*time.Millisecond, func() { close(w.gate) })
+	err := serveStdio(context.Background(), m.client(), "0.1.0", in, w, opts)
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("err = %v", err)
+	}
+	if byID(parseResponses(t, w.buf.Bytes()), "1") == nil {
+		t.Errorf("the pending reply was lost: %q", w.buf.String())
+	}
+}
+
+func TestInventoryToolSaysUnitsAreInferred(t *testing.T) {
+	for _, tool := range listTools() {
+		if got := strings.Contains(tool.Description, "units are inferred"); got != (tool.Name == "montes_search_inventory") {
+			t.Errorf("%s mentions inferred units = %v", tool.Name, got)
+		}
+	}
+}
+
 // gatedWriter blocks its first write until the gate opens.
 type gatedWriter struct {
 	gate chan struct{}

@@ -2,6 +2,7 @@ package iepnb
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -15,10 +16,11 @@ type province struct {
 	name        string
 	aliases     []string
 	forestNames []string // defaults to name
+	island      string   // set by lookupProvince when the input named one island
 }
 
 var provinces = []province{
-	{code: "01", name: "Álava", aliases: []string{"Araba", "Araba/Álava"}, forestNames: []string{"Araba/Álava"}},
+	{code: "01", name: "Álava", aliases: []string{"Araba"}, forestNames: []string{"Araba/Álava"}},
 	{code: "02", name: "Albacete"},
 	{code: "03", name: "Alicante", aliases: []string{"Alacant"}},
 	{code: "04", name: "Almería"},
@@ -45,12 +47,12 @@ var provinces = []province{
 	{code: "25", name: "Lleida", aliases: []string{"Lérida"}},
 	{code: "26", name: "La Rioja", aliases: []string{"Rioja"}},
 	{code: "27", name: "Lugo"},
-	{code: "28", name: "Madrid"},
+	{code: "28", name: "Madrid", aliases: []string{"Comunidad de Madrid"}},
 	{code: "29", name: "Málaga"},
-	{code: "30", name: "Murcia"},
-	{code: "31", name: "Navarra", aliases: []string{"Nafarroa"}},
+	{code: "30", name: "Murcia", aliases: []string{"Región de Murcia"}},
+	{code: "31", name: "Navarra", aliases: []string{"Nafarroa", "Comunidad Foral de Navarra"}},
 	{code: "32", name: "Ourense", aliases: []string{"Orense"}},
-	{code: "33", name: "Asturias"},
+	{code: "33", name: "Asturias", aliases: []string{"Principado de Asturias"}},
 	{code: "34", name: "Palencia"},
 	{code: "35", name: "Las Palmas", forestNames: []string{"Gran Canaria", "Fuerteventura", "Lanzarote"}},
 	{code: "36", name: "Pontevedra"},
@@ -97,10 +99,10 @@ var regions = []region{
 	{"24", "Aragón", nil},
 	{"30", "Madrid", []string{"Comunidad de Madrid"}},
 	{"41", "Castilla y León", nil},
-	{"42", "Castilla-La Mancha", []string{"Castilla La Mancha"}},
+	{"42", "Castilla-La Mancha", []string{"Castilla La Mancha", "Castilla - La Mancha"}},
 	{"43", "Extremadura", nil},
 	{"51", "Cataluña", []string{"Catalunya"}},
-	{"52", "Comunitat Valenciana", []string{"Comunidad Valenciana", "Valencia"}},
+	{"52", "Comunitat Valenciana", []string{"Comunidad Valenciana", "Valencia", "València"}},
 	{"53", "Illes Balears", []string{"Baleares", "Islas Baleares", "Balears"}},
 	{"61", "Andalucía", nil},
 	{"62", "Murcia", []string{"Región de Murcia"}},
@@ -118,26 +120,45 @@ func regionName(code string) string {
 	return ""
 }
 
-func matchesPlace(input, name string, aliases []string) bool {
-	if input == foldName(name) {
-		return true
-	}
-	for _, a := range aliases {
-		if input == foldName(a) {
-			return true
+// placeForms splits a bilingual name such as "Alicante/Alacant" and puts the article of each
+// inverted INE form first, so "Coruña, A" becomes "a coruna".
+func placeForms(raw string) []string {
+	forms := strings.Split(raw, "/")
+	for i, form := range forms {
+		if name, article, ok := strings.Cut(form, ","); ok && strings.TrimSpace(name) != "" && strings.TrimSpace(article) != "" {
+			form = article + " " + name
 		}
+		forms[i] = foldName(form)
 	}
-	return false
+	return forms
 }
 
+// matchesPlace requires every form to name the same place, so "Madrid/Toledo" matches none.
+func matchesPlace(forms []string, names ...string) bool {
+	for _, form := range forms {
+		if !slices.ContainsFunc(names, func(name string) bool { return form == foldName(name) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// lookupProvince also accepts the island names that the forest layer lists as provinces. For an
+// island it returns the INE province with island set and forestNames narrowed to that island.
 func lookupProvince(raw string) (province, error) {
 	if err := checkPlaceInput(raw, "province"); err != nil {
 		return province{}, err
 	}
-	in := foldName(raw)
+	forms := placeForms(raw)
 	for _, p := range provinces {
-		if in == p.code || matchesPlace(in, p.name, p.aliases) {
+		if matchesPlace(forms, append([]string{p.code, p.name}, p.aliases...)...) {
 			return p, nil
+		}
+		for _, island := range p.forestNames {
+			if len(p.forestNames) > 1 && matchesPlace(forms, island) {
+				p.island, p.forestNames = island, []string{island}
+				return p, nil
+			}
 		}
 	}
 	return province{}, &ValidationError{Message: fmt.Sprintf("unknown province %s (use a Spanish province name or a two-digit INE code from 01 to 52)", safe.QuoteInput(raw))}
@@ -147,9 +168,9 @@ func lookupRegion(raw string) (region, error) {
 	if err := checkPlaceInput(raw, "region"); err != nil {
 		return region{}, err
 	}
-	in := foldName(raw)
+	forms := placeForms(raw)
 	for _, r := range regions {
-		if matchesPlace(in, r.name, r.aliases) {
+		if matchesPlace(forms, append([]string{r.name}, r.aliases...)...) {
 			return r, nil
 		}
 	}
@@ -171,12 +192,13 @@ func foldName(s string) string {
 	return strings.ToLower(strings.Join(strings.Fields(stripAccents(s)), " "))
 }
 
-// accentGroups lists each base letter followed by its precomposed Latin variants. It mirrors
-// what the upstream strStripAccents function (NFD minus combining marks) does to the
-// letters found in Spanish, Catalan, Galician, Basque, Portuguese, and French names.
+// accentGroups lists each base character followed by its variants. It mirrors the upstream
+// strStripAccents function, which is a compatibility decomposition (NFKD) minus combining
+// marks, for the characters found in Spanish, Catalan, Galician, Basque, Portuguese, and French
+// names. NFKD also turns "º" into "o", "ª" into "a", and the spacing acute "´" into a space.
 var accentGroups = []string{
-	"AÀÁÂÃÄÅĀĂĄ", "aàáâãäåāăą", "CÇĆČ", "cçćč", "EÈÉÊËĒĖĘĚ", "eèéêëēėęě",
-	"IÌÍÎÏĪĬĮ", "iìíîïīĭį", "NÑŃŇ", "nñńň", "OÒÓÔÕÖŌŎŐ", "oòóôõöōŏő",
+	" ´", "AÀÁÂÃÄÅĀĂĄ", "aàáâãäåāăąª", "CÇĆČ", "cçćč", "EÈÉÊËĒĖĘĚ", "eèéêëēėęě",
+	"IÌÍÎÏĪĬĮ", "iìíîïīĭį", "NÑŃŇ", "nñńň", "OÒÓÔÕÖŌŎŐ", "oòóôõöōŏőº",
 	"UÙÚÛÜŪŬŮŰ", "uùúûüūŭůű", "YÝŸ", "yýÿ", "SŚŞŠ", "sśşš", "ZŹŻŽ", "zźżž",
 }
 

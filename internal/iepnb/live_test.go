@@ -100,4 +100,56 @@ func TestLive(t *testing.T) {
 			t.Errorf("plot code %s is not unique: %v", p.Code, err)
 		}
 	})
+	t.Run("names with ordinals, line breaks, and double spaces", func(t *testing.T) {
+		for name, want := range map[string]int{
+			"M.U.P. Nº 103": 1, "SUASAGRAS": 1, "CASTELO GRANDE E  PEDREGAL E BOLANTÓN": 1, "L´ARTOSA": 1, "nº": 0, "Sª": 0, // 0 means any positive total
+		} {
+			res, err := c.Forests(ctx, ForestQuery{Page: two, Name: name})
+			if err != nil {
+				t.Errorf("%q: %v", name, err)
+				continue
+			}
+			t.Logf("%q matched %d", name, *res.NumberMatched)
+			if *res.NumberMatched == 0 || (want > 0 && *res.NumberMatched != want) {
+				t.Errorf("%q matched %d, want %d (0 means any)", name, *res.NumberMatched, want)
+			}
+		}
+		if res, err := c.Vias(ctx, ViaQuery{Page: two, Name: "COLADA Nº 1"}); err != nil || *res.NumberMatched == 0 {
+			t.Errorf("drove road: %+v, %v", res, err)
+		}
+	})
+	t.Run("53xxx municipality", func(t *testing.T) {
+		res, err := c.Vias(ctx, ViaQuery{Page: two, Municipality: "53073"})
+		if err != nil || *res.NumberMatched == 0 || res.Records[0].MunicipalityCode != "53073" {
+			t.Fatalf("res = %+v, err = %v", res, err)
+		}
+		both, err := c.Vias(ctx, ViaQuery{Page: two, Municipality: "53073", Province: res.Records[0].ProvinceCode})
+		if err != nil || *both.NumberMatched == 0 {
+			t.Errorf("with its province: %+v, %v", both, err)
+		}
+	})
+	t.Run("islands", func(t *testing.T) {
+		for _, island := range []string{"Tenerife", "Gran Canaria", "Mallorca"} {
+			res, err := c.Forests(ctx, ForestQuery{Page: two, Province: island})
+			if err != nil || *res.NumberMatched == 0 || !strings.Contains(strings.Join(res.Records[0].Provinces, ","), island) {
+				t.Errorf("%s: %+v, %v", island, res, err)
+			}
+		}
+	})
+	t.Run("placeholder zeros", func(t *testing.T) {
+		trees, err := c.Inventory(ctx, InventoryQuery{Page: Page{Code: "05-0173-1-1"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := trees.Records[0]; p.TreesPerHa == nil || *p.TreesPerHa <= 0 || p.MeanDiameterMM != nil || p.DominantHeightM == nil {
+			t.Errorf("plot with trees = %+v", p)
+		}
+		treeless, err := c.Inventory(ctx, InventoryQuery{Page: Page{Code: "33-0851-2-4"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := treeless.Records[0]; p.FuelModel != nil || p.TreesPerHa == nil || *p.TreesPerHa != 0 || p.MeanDiameterMM == nil {
+			t.Errorf("treeless plot = %+v", p)
+		}
+	})
 }

@@ -319,13 +319,13 @@ func withPaging(codeHelp string, props map[string]any) map[string]any {
 	return props
 }
 
-const provinceHelp = "Spanish province name or two-digit INE code, such as Madrid or 28."
+const provinceHelp = "Spanish province name or two-digit INE code, such as Madrid or 28. Island names also work; only the forest layer can narrow to one island."
 
 var toolSpecs = []toolSpec{
 	{
 		name:        "montes_search_forests",
 		description: "Search Spanish forest properties, including the public-utility catalogue (MUP), from IEPNB/MITECO. Returns attributes only, without geometries. An absent flag or area means not recorded.",
-		properties: withPaging("Exact catalogue code (such as UPES1200039) or property id.", map[string]any{
+		properties: withPaging("Exact catalogue code (such as UPES1200039), which several properties can share, or property_id, which is unique.", map[string]any{
 			"name":           textProp("Forest name."),
 			"owner":          textProp("Owner name, such as a town council."),
 			"ownership":      enumProp("Ownership class.", iepnb.OwnershipValues()),
@@ -391,7 +391,7 @@ var toolSpecs = []toolSpec{
 	},
 	{
 		name:        "montes_search_inventory",
-		description: "Search processed plots of the Fourth National Forest Inventory (IFN4) from IEPNB/MITECO: species codes, volume, biomass, and carbon per hectare. Has no Andalusian provinces.",
+		description: "Search processed plots of the Fourth National Forest Inventory (IFN4) from IEPNB/MITECO: species codes, volume, biomass, and carbon per hectare. Has no Andalusian provinces. " + iepnb.InventoryUnitsNote,
 		properties: withPaging("Exact plot code province-estadillo-class-subclass, such as 28-0003-A-1.", map[string]any{
 			"province":     stringProp(provinceHelp),
 			"municipality": map[string]any{"type": "string", "pattern": "^[0-9]{4,5}$", "description": "Five-digit INE municipality code, such as 28018."},

@@ -49,7 +49,7 @@ montes wetlands --region Andalucía --name dulce
 montes designations --type ramsar --region Extremadura
 montes inventory --province Madrid --species 21 --limit 5
 
-# One record by its exact code
+# Records with an exact code (see "Codes" below)
 montes forests --code UPES1200039
 
 # Supported layers and their coverage (offline)
@@ -92,15 +92,23 @@ Every tool is read-only and takes the same filters as its command.
 - **Not a legal record.** Point filters compare bounding boxes, so a record may lie outside the
   radius. Check boundaries and ownership with the regional authority.
 - **Absent means not recorded.** Blank upstream values are omitted. IEPNB stores a forest flag as
-  1 or nothing, and an unrecorded area as 0, so neither is shown as "no" or "0 ha".
+  1 or nothing, and an unrecorded area as 0, so neither is shown as "no" or "0 ha". In inventory
+  plots, a mean diameter or dominant height of 0 is omitted when the plot has trees; on treeless
+  plots 0 is kept as a real value. Fuel model 0 means "not applicable" and is always omitted.
 - **Coverage is uneven.** Drove roads cover 37 provinces, inventory plots 42 (none in Andalucía),
   and wetlands 10 regions. No match does not prove that nothing exists.
-- **Codes.** Municipality codes always have five digits here, although upstream drops the leading
-  zero in drove roads. Inventory species are numeric IFN codes; upstream gives no names.
+- **Codes.** Catalogue codes can repeat: one forest `code` may cover hundreds of properties, and
+  `--code` returns all of them. `property_id` is unique, and `--code` accepts it too. Drove roads
+  with the upstream placeholder `00000000000` are shown without a code. Municipality codes always have five digits here, although upstream drops the leading
+  zero in drove roads. Some records in Burgos, Segovia, and other provinces use upstream codes that
+  start with 53, which are accepted as they are. Inventory species are numeric IFN codes; upstream gives no names.
+- **Places.** Province and region filters accept official INE forms such as `Coruña, A` and
+  `Alicante/Alacant`. Island names work too, but only `forests` can narrow to one island; `vias` and
+  `inventory` search its whole province and say so in a warning.
 - **Dates.** `declared_on` corrects a time-zone shift in the upstream value. All dates observed are
   31 December, so treat them as a year. Other dates are shown as upstream wrote them.
-- **Units.** IFN4 values use the units in each field name. The service does not state them; they
-  follow the units of the published inventory.
+- **Units.** IFN4 values use the units in each field name. They are inferred from the
+  published inventory, because the service does not state them.
 - **No geometries.** Polygons and lines are never downloaded. Inventory plots include their point.
 
 ## Network behavior

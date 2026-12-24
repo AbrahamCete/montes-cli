@@ -71,14 +71,15 @@ func allDigits(s string) bool {
 }
 
 // cleanMunicipality accepts a five-digit INE municipality code, or four digits when the
-// leading zero of the province was dropped, and returns the five-digit form.
+// leading zero of the province was dropped, and returns the five-digit form. Prefix 53 is not
+// a province: upstream uses it for some records in Burgos, Segovia, and other provinces.
 func cleanMunicipality(raw string) (string, error) {
 	invalid := &ValidationError{Message: "municipality must be a five-digit INE code such as 47186"}
 	if !allDigits(raw) || len(raw) < 4 || len(raw) > 5 {
 		return "", invalid
 	}
 	code := padCode(raw, 5)
-	if prov := code[:2]; prov < "01" || prov > "52" {
+	if prov := code[:2]; prov < "01" || prov > "53" {
 		return "", invalid
 	}
 	return code, nil
